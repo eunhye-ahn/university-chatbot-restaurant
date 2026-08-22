@@ -60,6 +60,12 @@ class QueryRouter:
         # 학번
         '학번'
     ]
+
+    # 식도락 관련 키워드
+    RESTAURANT_KEYWORDS = [
+        '맛집', '식당', '카페', '먹을거', '먹을 거', '점심', '저녁',
+        '메뉴', '음식점', '밥집', '맛있'
+    ]
     
     def _has_course_info(self, query: str) -> bool:
         """과목 정보가 있는지 체크"""
@@ -80,16 +86,18 @@ class QueryRouter:
         
         return False
     
-    def classify(self, query: str) -> Literal["curriculum", "general", "review"]:
+    def classify(self, query: str) -> Literal["curriculum", "general", "review", "restaurant"]:
         """
         질문 분류
         """
         graduation_info_keywords = ['졸업요건', '졸업기준', '이수요건', '필요학점', '졸업하려면']
         graduation_check_keywords = ['졸업사정', '졸업할', '졸업가능', '남은학점']
-        
+        restaurant_keywords = ['맛집', '식당', '음식점', '밥집']
+
         has_info = any(kw in query for kw in graduation_info_keywords)
         has_check = any(kw in query for kw in graduation_check_keywords)
-        
+        has_restaurant =any(kw in query for kw in restaurant_keywords)
+
         # 졸업요건 질문 (설명) → general
         if has_info and not has_check:
             print("  → 졸업요건 설명: general")
@@ -99,12 +107,16 @@ class QueryRouter:
         if has_check:
             print("  → 졸업사정: curriculum")
             return "curriculum"
-        
+        # 식도락 질문 -> restaurant
+        if has_restaurant:
+            print("  → 식도락: restaurant")
+            return "restaurant"
+
         # ===== LLM 분류 (나머지 케이스) =====
         try:
             classification_prompt = ChatPromptTemplate.from_messages([
                 ("system", """당신은 대학 챗봇의 질문 분류 전문가입니다.
-    사용자 질문을 3가지 카테고리로 분류하세요:
+    사용자 질문을 4가지 카테고리로 분류하세요:
 
     1. **review** (강의평가)
     - 특정 교수/강의의 후기, 평가, 의견
@@ -127,6 +139,11 @@ class QueryRouter:
     - 예: "재밌는 교양 추천해줘", "음악 관련 과목 알려줘"
     - 예: "컴퓨터과학 대신 들을 수 있는 과목?", "과목명 바뀐거 있나?"
 
+    4. **restaurant** (맛집 추천)
+    - 학교 근처 식당, 맛집, 카페, 배달음식 추천/문의
+    - "먹을거리", "밥집", "카페" 관련 질문
+    - 예: "학교 근처 맛집 추천해줘", "순대국밥 잘하는 곳 있어?", "가성비 좋은 식당 알려줘"
+    
     **핵심 판단 기준:**
 
     ✅ curriculum (2가지만):
@@ -141,16 +158,22 @@ class QueryRouter:
     - "**쉬운** 교양 추천" → general (추천)
     - "컴퓨터과학 **대신** 들을 수 있는 과목?" → general (동일대체)
     - "과목명 **바뀐거** 있나?" → general (동일대체)
+    
+    ✅ restaurant (맛집):
+    - "학교 근처 **맛집** 추천해줘" → restaurant
+    - "**밥집** 어디가 좋아?" → restaurant
+    - "순천대 근처 **카페** 알려줘" → restaurant
 
     **중요 규칙:**
     - 추천/설명/관련/배우고싶 키워드 → 무조건 general
     - 동일대체/대신/바뀐/변경 키워드 → 무조건 general
     - 교양/과목이 나와도 추천 의도면 → general
     - 졸업사정/리스트가 아니면 → general
+    - 맛집/밥집/식당/카페 키워드 -> 무조건 restaurant
     - 애매하면 → general (벡터 검색이 더 유연함)
 
     응답 형식 (단어 하나만):
-    review / curriculum / general"""),
+    review / curriculum / general / restaurant"""),
                 ("user", f"질문: {query}\n\n분류:")
             ])
             
@@ -167,6 +190,8 @@ class QueryRouter:
                 classification = 'curriculum'
             elif 'general' in result:
                 classification = 'general'
+            elif 'restaurant' in result:
+                classification = 'restaurant'
             else:
                 # 파싱 실패 시 폴백
                 print(f"⚠️ LLM 응답 파싱 실패: {result}, 폴백 사용")
@@ -185,11 +210,16 @@ class QueryRouter:
             print(f"❌ LLM 분류 실패, 폴백 사용: {e}")
             return self._fallback_classify(query)
     
-    def _fallback_classify(self, query: str) -> Literal["curriculum", "general", "review"]:
+    def _fallback_classify(self, query: str) -> Literal["curriculum", "general", "review", "restaurant"]:
         """
         LLM 실패 시 폴백: 기존 키워드 기반 분류
         """
         query_lower = query.lower()
+
+        # ===== 0. 식도락 키워드 (추천 우선 매칭)=====
+        if any(kw in query_lower for kw in self.RESTAURANT_KEYWORDS):
+            print("  → 폴백: restaurant")
+            return "restaurant"
         
         # ===== 1. 강의평가 키워드=====
         review_keywords = ['후기', '평가', '리뷰', '수강평', '강의평가', '강의평', 
@@ -240,7 +270,7 @@ class QueryRouter:
         if any(kw in query_lower for kw in self.CURRICULUM_KEYWORDS):
             print("  → 폴백: curriculum")
             return "curriculum"
-        
+
         # ===== 7. 기본값 =====
         print("  → 폴백: general (기본값)")
         return "general"

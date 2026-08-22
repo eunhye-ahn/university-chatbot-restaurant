@@ -57,6 +57,9 @@ class SchoolChatbot:
         if query_type == "review":
             return self._handle_review_query(message, history)
         
+        if query_type == "restaurant":
+            return self._handle_restaurant_query(message, history)
+
         # 3. curriculum 질문 처리 (관계형 DB)
         if query_type == "curriculum":
             
@@ -886,6 +889,70 @@ class SchoolChatbot:
                 "needs_profile": False
             }
 
+    # === 식도락 ====
+    def _handle_restaurant_query(self, message: str, history: List = None) -> Dict[str, Any]:
+        """맛집 추천 질문 처리(벡터 검색, 맛집 카테고리 필터링)"""
+        if history is None:
+            history = []
+
+        # 벡터 검색 (category_filter로 맛집만 좁혀서 검색)
+        search_results = self.vector_service.search(
+            message,
+            k=5,
+            category_filter="식도락"
+        )
+
+        if not search_results:
+            return {
+                "message": "죄송해요, 관련 식도락 정보를 찾을 수 없어요. 다른 질문을 해주시겠어요? 🤔",
+                "query_type": "restaurant",
+                "sources": [],
+                "needs_profile": False
+            }
+        context = self.vector_service.format_search_results(search_results)
+
+        messages = [
+            ("system", f"""당신은 순천대학교 컴퓨터공학과 안내 챗봇입니다.
+주어진 식도락 정보를 바탕으로 학생의 질문에 친절하고 정확하게 답변해주세요.
+
+답변 규칙:
+1. 존댓말을 사용하고 친근하게 답변하세요
+2. 주어진 정보에 없는 내용은 "검색된 정보에서 찾을 수 없어요"라고 솔직히 말하세요
+3. 답변은 간결하게 핵심만 전달하세요
+4. 필요시 이모지를 활용해 친근함을 더하세요
+5. 마크다운 문법을 사용하지 마세요
+
+검색된 식도락 정보:
+{context}
+""")
+        ]
+
+        for msg in history:
+            if msg["role"] == "user":
+                messages.append(("user",msg["content"]))
+            elif msg["role"] == "assistant":
+                messages.append(("assistant", msg["content"]))
+
+        messages.append(("user", message))
+
+        prompt = ChatPromptTemplate.from_messages(messages)
+        llm = self._get_llm()
+        chain = prompt | llm
+
+        try:
+            response = chain.invoke({})
+            answer = response.content
+        except Exception as e:
+            print(f"LLM 호출 실패")
+            answer = "죄송해요, 답변 생성 중 오류가 발생했어요. 다시 시도해주세요. 😅"
+
+        return {
+            "message": answer,
+            "query_type": "restaurant",
+            "sources": search_results,
+            "needs_profile": False
+        }
+
     # ===== 유틸리티 =====
     def _extract_requirement_type(self, message: str) -> Dict[str, str]:
         """메시지에서 요건 타입 추출"""
@@ -950,6 +1017,6 @@ class SchoolChatbot:
         except Exception as e:
             print(f"❌ 필요 학점 조회 실패: {e}")
             return None
-        
+
 
 chatbot = SchoolChatbot()
